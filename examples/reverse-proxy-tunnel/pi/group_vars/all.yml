@@ -1,0 +1,26 @@
+# Copy this file's values before deploying, or override at deploy time with
+# --extra-vars so secrets never sit in plaintext in version control.
+
+# Public IP or DNS name of the droplet from ../droplet.
+droplet_host: "203.0.113.10"
+droplet_ssh_port: 22
+
+# Must match tunnel_user in ../droplet/group_vars/all.yml.
+tunnel_user: tunneluser
+
+# Port on the droplet's loopback interface the tunnel lands on.
+# Must match tunnel_port in ../droplet/group_vars/all.yml.
+remote_tunnel_port: 8080
+
+# Port on the Pi where your actual site/app is listening. Nothing external
+# ever touches this directly - only the tunnel, over localhost.
+local_app_port: 80
+
+# Local Pi account autossh runs as, and where its keypair lives.
+tunnel_run_user: pi
+tunnel_key_path: "/home/pi/.ssh/tunnel_key"
+
+# Subnet allowed to SSH into the Pi directly for admin/maintenance. The Pi
+# doesn't need to accept any other inbound connections at all - the tunnel
+# it opens to the droplet is outbound only.
+lan_cidr: "192.168.0.0/16"

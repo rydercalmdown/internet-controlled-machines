@@ -1,0 +1,14 @@
+# Copy this file to all.yml (already done) and fill in real values, or better:
+# override ingest_token at deploy time with --extra-vars or an ansible-vault file,
+# so the secret never sits in plaintext in version control.
+
+app_user: coordapi
+app_dir: /opt/coord-api
+app_port: 8000
+
+# Leave blank to serve plain HTTP on port 80 (fine for a quick demo).
+# Set to a real DNS name pointed at the droplet to get automatic HTTPS via Caddy.
+domain_name: ""
+
+ingest_token: "change-me-to-a-long-random-string"
+stale_after_seconds: 10

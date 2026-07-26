@@ -1,0 +1,9 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.pt
+*.task
+/frame-pi/ansible/inventory.ini
+/remote/ansible/inventory.ini

@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Internet-Controlled Safety — Coordinate API</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #0b0f14;
+    --panel: #121820;
+    --border: #23303c;
+    --text: #e6edf3;
+    --muted: #8b98a5;
+    --accent: #4fd1c5;
+    --get: #4fd1c5;
+    --ws: #f2b84b;
+    --code-bg: #0a0e13;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f6f8fa;
+      --panel: #ffffff;
+      --border: #d8dee4;
+      --text: #1b2129;
+      --muted: #5b6672;
+      --accent: #0f8f83;
+      --get: #0f8f83;
+      --ws: #a8660f;
+      --code-bg: #f0f2f4;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    line-height: 1.5;
+  }
+  main {
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 3rem 1.5rem 5rem;
+  }
+  h1 {
+    font-size: 1.6rem;
+    margin-bottom: 0.25rem;
+  }
+  .tagline {
+    color: var(--muted);
+    margin-top: 0;
+    margin-bottom: 1.5rem;
+  }
+  .privacy-note {
+    border: 1px solid var(--border);
+    background: var(--panel);
+    border-radius: 10px;
+    padding: 1rem 1.25rem;
+    color: var(--muted);
+    font-size: 0.92rem;
+    margin-bottom: 1.5rem;
+  }
+  .privacy-note strong { color: var(--text); }
+  .top-actions {
+    display: flex;
+    gap: 0.6rem;
+    margin-bottom: 2.5rem;
+  }
+  h2 {
+    font-size: 1rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin-top: 2.5rem;
+    margin-bottom: 0.75rem;
+  }
+  .card {
+    border: 1px solid var(--border);
+    background: var(--panel);
+    border-radius: 10px;
+    padding: 1rem 1.1rem;
+    margin-bottom: 0.75rem;
+  }
+  .card-head {
+    display: flex;
+    gap: 0.75rem;
+    align-items: baseline;
+    flex-wrap: wrap;
+  }
+  .method {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 0.15rem 0.5rem;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--get) 18%, transparent);
+    color: var(--get);
+    flex-shrink: 0;
+  }
+  .method.ws {
+    background: color-mix(in srgb, var(--ws) 18%, transparent);
+    color: var(--ws);
+  }
+  .path {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.92rem;
+    flex-shrink: 0;
+  }
+  .title { color: var(--muted); font-size: 0.88rem; }
+  .card-desc {
+    margin: 0.6rem 0 0;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+  .card-auth {
+    margin: 0.5rem 0 0;
+    font-size: 0.82rem;
+    color: var(--ws);
+  }
+  details { margin-top: 0.7rem; }
+  summary {
+    cursor: pointer;
+    font-size: 0.82rem;
+    color: var(--accent);
+    user-select: none;
+  }
+  pre {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.7rem 0.9rem;
+    overflow-x: auto;
+    font-size: 0.8rem;
+    margin: 0.5rem 0 0;
+  }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .card-actions {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.7rem;
+  }
+  button, .btn {
+    font: inherit;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 0.45rem 0.8rem;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }
+  button:hover, .btn:hover { border-color: var(--accent); color: var(--accent); }
+  button.copied { border-color: var(--accent); color: var(--accent); }
+  .top-actions button {
+    padding: 0.6rem 1rem;
+    font-size: 0.88rem;
+  }
+  .links {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-top: 0.5rem;
+  }
+  .links a {
+    display: inline-block;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.6rem 1rem;
+    color: var(--text);
+    text-decoration: none;
+    font-size: 0.9rem;
+    background: var(--panel);
+  }
+  .links a:hover { border-color: var(--accent); color: var(--accent); }
+  .demo-callout {
+    border: 1px solid var(--accent);
+    border-radius: 10px;
+    padding: 1.1rem 1.25rem;
+    margin-top: 2.5rem;
+    background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  }
+  .demo-callout h3 { margin: 0 0 0.35rem; font-size: 1.05rem; }
+  .demo-callout p { margin: 0 0 0.8rem; color: var(--muted); font-size: 0.9rem; }
+  .demo-callout a.button {
+    display: inline-block;
+    background: var(--accent);
+    color: #04211d;
+    font-weight: 600;
+    padding: 0.55rem 1.1rem;
+    border-radius: 8px;
+    text-decoration: none;
+    font-size: 0.9rem;
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Internet-Controlled Safety</h1>
+  <p class="tagline">A public coordinate feed for people, objects, and skeletal poses — published live from a camera that never sends a single image.</p>
+
+  <div class="privacy-note">
+    <strong>What crosses the wire:</strong> only numeric detections (position, size, confidence, and for poses, body keypoints). The local capture process never transmits frames, images, or video — see the project README for details.
+  </div>
+
+  <div class="top-actions">
+    <button id="copyAllBtn">📋 Copy full API docs for an LLM</button>
+    <a class="btn" href="/llms.txt" style="text-decoration:none; display:inline-flex; align-items:center;">View /llms.txt</a>
+  </div>
+
+  <h2>Endpoints</h2>
+  <div id="endpointCards">Loading…</div>
+
+  <div class="demo-callout">
+    <h3>Live skeleton reconstruction</h3>
+    <p>Watch the MediaPipe pose keypoints from <code>/api/stream</code> rendered as moving stick figures, live, in the browser.</p>
+    <a class="button" href="/demo">Open live demo →</a>
+  </div>
+
+  <h2>Explore</h2>
+  <div class="links">
+    <a href="/docs">Interactive API docs (Swagger)</a>
+    <a href="/redoc">Reference docs (ReDoc)</a>
+    <a href="/openapi.json">OpenAPI schema</a>
+  </div>
+</main>
+
+<script>
+// navigator.clipboard requires a secure context (HTTPS or localhost) — this
+// server may be running on plain HTTP with no domain yet, so fall back to the
+// old execCommand trick (still works from a direct user-gesture click).
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (e) {
+      // fall through to the fallback below
+    }
+  }
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.focus();
+  textarea.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch (e) {
+    ok = false;
+  }
+  document.body.removeChild(textarea);
+  return ok;
+}
+
+function flashCopied(btn, ok, okLabel) {
+  const original = btn.textContent;
+  btn.textContent = ok ? (okLabel || '✓ Copied') : '⚠ Copy failed — select manually';
+  btn.classList.toggle('copied', ok);
+  setTimeout(() => { btn.textContent = original; btn.classList.remove('copied'); }, 2200);
+}
+
+function buildLlmBlock(ep, baseUrl) {
+  const wsBaseUrl = baseUrl.replace('https://', 'wss://').replace('http://', 'ws://');
+  const code = ep.example_request.code
+    .replaceAll('{base_url}', baseUrl)
+    .replaceAll('{ws_base_url}', wsBaseUrl);
+  let block = `## ${ep.method} ${ep.path} — ${ep.title}\n\n`;
+  block += `Base URL: ${baseUrl}\n\n`;
+  block += `${ep.description}\n\n`;
+  if (ep.auth) block += `Auth: ${ep.auth}\n\n`;
+  block += `Example request (${ep.example_request.lang}):\n${code}\n\n`;
+  if (ep.example_response) {
+    block += `Example response:\n${JSON.stringify(ep.example_response, null, 2)}\n\n`;
+  }
+  if (ep.notes && ep.notes.length) {
+    block += ep.notes.map(n => `- ${n}`).join('\n') + '\n';
+  }
+  return block;
+}
+
+function renderCard(ep, baseUrl) {
+  const wsBaseUrl = baseUrl.replace('https://', 'wss://').replace('http://', 'ws://');
+  const code = ep.example_request.code
+    .replaceAll('{base_url}', baseUrl)
+    .replaceAll('{ws_base_url}', wsBaseUrl);
+
+  const card = document.createElement('div');
+  card.className = 'card';
+
+  const methodClass = ep.method === 'WS' ? 'method ws' : 'method';
+  card.innerHTML = `
+    <div class="card-head">
+      <span class="${methodClass}">${ep.method}</span>
+      <span class="path">${ep.path}</span>
+      <span class="title">${ep.title}</span>
+    </div>
+    <p class="card-desc">${ep.description}</p>
+    ${ep.auth ? `<p class="card-auth">🔒 ${ep.auth}</p>` : ''}
+    <details>
+      <summary>Example request &amp; response</summary>
+      <pre><code>${code.replace(/</g, '&lt;')}</code></pre>
+      ${ep.example_response ? `<pre><code>${JSON.stringify(ep.example_response, null, 2).replace(/</g, '&lt;')}</code></pre>` : ''}
+    </details>
+    <div class="card-actions">
+      <button class="copy-endpoint">📋 Copy to LLM</button>
+      ${ep.method === 'GET' ? `<a class="btn" href="${ep.path}" style="text-decoration:none; display:inline-flex; align-items:center;">Try it</a>` : ''}
+    </div>
+  `;
+
+  card.querySelector('.copy-endpoint').addEventListener('click', async (e) => {
+    const ok = await copyText(buildLlmBlock(ep, baseUrl));
+    flashCopied(e.target, ok);
+  });
+
+  return card;
+}
+
+async function init() {
+  const baseUrl = window.location.origin;
+  const res = await fetch('/llms.json');
+  const endpoints = await res.json();
+
+  const container = document.getElementById('endpointCards');
+  container.innerHTML = '';
+  for (const ep of endpoints) {
+    container.appendChild(renderCard(ep, baseUrl));
+  }
+
+  document.getElementById('copyAllBtn').addEventListener('click', async (e) => {
+    const res = await fetch('/llms.txt');
+    const text = await res.text();
+    const ok = await copyText(text);
+    flashCopied(e.target, ok, '✓ Copied full docs');
+  });
+}
+init();
+</script>
+</body>
+</html>

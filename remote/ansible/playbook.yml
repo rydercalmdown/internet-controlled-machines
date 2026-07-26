@@ -1,0 +1,149 @@
+---
+- name: Provision the public coordinate API on a DigitalOcean droplet
+  hosts: coord_api
+  become: true
+
+  tasks:
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install base packages
+      ansible.builtin.apt:
+        name:
+          - python3
+          - python3-venv
+          - python3-pip
+          - ufw
+          - curl
+          - gnupg
+          - debian-keyring
+          - debian-archive-keyring
+          - apt-transport-https
+        state: present
+
+    - name: Check for existing Caddy GPG keyring
+      ansible.builtin.stat:
+        path: /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+      register: caddy_keyring
+
+    - name: Add Caddy GPG key (dearmored into binary keyring)
+      ansible.builtin.shell: |
+        set -o pipefail
+        curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
+          | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+      args:
+        executable: /bin/bash
+      when: not caddy_keyring.stat.exists
+
+    - name: Add Caddy apt repository
+      ansible.builtin.shell: |
+        set -o pipefail
+        curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
+          -o /etc/apt/sources.list.d/caddy-stable.list
+      args:
+        executable: /bin/bash
+        creates: /etc/apt/sources.list.d/caddy-stable.list
+
+    - name: Install Caddy
+      ansible.builtin.apt:
+        name: caddy
+        state: present
+        update_cache: true
+
+    - name: Create dedicated service user
+      ansible.builtin.user:
+        name: "{{ app_user }}"
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: Create app directory
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0750"
+
+    - name: Deploy application code
+      ansible.builtin.copy:
+        src: ../app/
+        dest: "{{ app_dir }}/app/"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0640"
+        directory_mode: "0750"
+      notify: Restart coord-api
+
+    - name: Deploy requirements.txt
+      ansible.builtin.copy:
+        src: ../requirements.txt
+        dest: "{{ app_dir }}/requirements.txt"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0640"
+
+    - name: Create virtualenv and install dependencies
+      ansible.builtin.pip:
+        requirements: "{{ app_dir }}/requirements.txt"
+        virtualenv: "{{ app_dir }}/venv"
+        virtualenv_command: python3 -m venv
+      notify: Restart coord-api
+
+    - name: Write environment file with the ingest secret
+      ansible.builtin.template:
+        src: templates/env.j2
+        dest: "{{ app_dir }}/.env"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0600"
+      notify: Restart coord-api
+
+    - name: Install systemd unit
+      ansible.builtin.template:
+        src: templates/coord-api.service.j2
+        dest: /etc/systemd/system/coord-api.service
+        mode: "0644"
+      notify: Restart coord-api
+
+    - name: Install Caddy reverse proxy config
+      ansible.builtin.template:
+        src: templates/Caddyfile.j2
+        dest: /etc/caddy/Caddyfile
+        mode: "0644"
+      notify: Restart caddy
+
+    - name: Enable and start coord-api
+      ansible.builtin.systemd:
+        name: coord-api
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Allow SSH, HTTP, HTTPS through ufw
+      ansible.builtin.ufw:
+        rule: allow
+        port: "{{ item }}"
+      loop:
+        - "22"
+        - "80"
+        - "443"
+
+    - name: Enable ufw
+      ansible.builtin.ufw:
+        state: enabled
+        policy: deny
+
+  handlers:
+    - name: Restart coord-api
+      ansible.builtin.systemd:
+        name: coord-api
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart caddy
+      ansible.builtin.systemd:
+        name: caddy
+        state: restarted

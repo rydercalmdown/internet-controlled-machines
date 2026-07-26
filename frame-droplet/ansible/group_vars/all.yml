@@ -1,0 +1,24 @@
+# Copy this file's values before deploying, or override at deploy time with
+# --extra-vars so secrets and keys never sit in plaintext in version control.
+
+# Public DNS name pointed at this droplet's IP (e.g. paint.yourdomain.com).
+# Required for certbot to issue a real cert. Leave blank to serve plain
+# HTTP on port 80 only (fine for testing the tunnel before DNS is ready).
+domain_name: ""
+
+# Email certbot uses for renewal/expiry notices.
+letsencrypt_email: "you@example.com"
+
+# Port on the droplet's loopback interface where the reverse SSH tunnel
+# lands. Nginx proxies to this port; nothing else should ever bind to it.
+# Must match remote_tunnel_port in ../../frame-pi/ansible/group_vars/all.yml.
+tunnel_port: 8090
+
+# Dedicated, shell-less account the Pi's autossh process authenticates as.
+# Must match tunnel_user in ../../frame-pi/ansible/group_vars/all.yml.
+tunnel_user: paintdrawtunnel
+
+# Public half of the ed25519 keypair generated on the Pi by
+# ../../frame-pi/ansible/playbook.yml (its "autossh tunnel keypair" tasks
+# print this). Paste the contents of tunnel_key.pub here.
+pi_ssh_public_key: "ssh-ed25519 AAAA...replace-me... paint-frame-tunnel"

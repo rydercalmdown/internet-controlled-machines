@@ -1,0 +1,21 @@
+fastapi>=0.111.0
+# Plain uvicorn, not [standard]: the "standard" extras pull in uvloop, a C
+# extension with no prebuilt wheel for armv6l, so pip tries to compile
+# libuv from source in /tmp (a 213MB tmpfs on a 426MB-RAM Pi Zero) and
+# fails. Plain asyncio is plenty for this app's traffic.
+uvicorn>=0.30.0
+python-dotenv>=1.0.0
+Pillow>=10.0.0
+
+# Confirmed against the real driver (waveshare/e-Paper,
+# RaspberryPi_JetsonNano/python/lib/waveshare_epd/{epd7in3e,epdconfig}.py,
+# vendored into ../waveshare_epd): epdconfig.py drives the panel via spidev
+# + gpiozero, not RPi.GPIO/lgpio/numpy.
+spidev>=3.6
+gpiozero>=2.0
+# gpiozero's default pin factory uses the legacy /sys/class/gpio sysfs
+# interface, which is broken (OSError: Invalid argument) on current
+# Raspberry Pi OS kernels that only expose the gpiochip character device.
+# lgpio gives gpiozero a working modern backend; it auto-detects and
+# prefers it once installed.
+lgpio>=0.2.2

@@ -1,0 +1,211 @@
+---
+# Deploys the paint app to the Pi (loopback-only) and holds open a reverse
+# SSH tunnel to ../../frame-droplet, same shape as
+# ../../examples/reverse-proxy-tunnel/pi — the Pi never accepts an inbound
+# connection from the internet; it only ever dials out.
+- name: Deploy the paint frame app and its tunnel to the droplet
+  hosts: paint_frame_pi
+  become: true
+
+  tasks:
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install base packages
+      ansible.builtin.apt:
+        name:
+          - python3
+          - python3-venv
+          - python3-pip
+          - autossh
+          - ufw
+          - fail2ban
+          - unattended-upgrades
+          - acl # required for ansible's `become_user` temp-file handling
+          - libopenjp2-7 # Pillow's piwheels wheel dlopens this; not present on a minimal image
+        state: present
+
+    - name: Create dedicated service user, with hardware group membership
+      ansible.builtin.user:
+        name: "{{ app_user }}"
+        system: true
+        shell: /bin/bash
+        create_home: true
+        home: "/home/{{ app_user }}"
+        groups: spi,gpio,i2c
+        append: true
+
+    - name: Create app directory
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0750"
+
+    - name: Deploy application code
+      ansible.builtin.copy:
+        src: ../app/
+        dest: "{{ app_dir }}/app/"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0640"
+        directory_mode: "0750"
+      notify: Restart paint-app
+
+    - name: Deploy vendored Waveshare panel driver
+      ansible.builtin.copy:
+        src: ../waveshare_epd/
+        dest: "{{ app_dir }}/waveshare_epd/"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0640"
+        directory_mode: "0750"
+      notify: Restart paint-app
+
+    - name: Deploy requirements.txt
+      ansible.builtin.copy:
+        src: ../requirements.txt
+        dest: "{{ app_dir }}/requirements.txt"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0640"
+
+    - name: Create virtualenv and install dependencies
+      ansible.builtin.pip:
+        requirements: "{{ app_dir }}/requirements.txt"
+        virtualenv: "{{ app_dir }}/venv"
+        virtualenv_command: python3 -m venv
+      notify: Restart paint-app
+
+    - name: Write environment file
+      ansible.builtin.template:
+        src: templates/env.j2
+        dest: "{{ app_dir }}/.env"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0600"
+      notify: Restart paint-app
+
+    - name: Install paint-app systemd unit
+      ansible.builtin.template:
+        src: templates/paint-app.service.j2
+        dest: /etc/systemd/system/paint-app.service
+        mode: "0644"
+      notify: Restart paint-app
+
+    - name: Enable and start paint-app
+      ansible.builtin.systemd:
+        name: paint-app
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    # --- autossh tunnel to the droplet, same pattern as
+    # --- ../../examples/reverse-proxy-tunnel/pi ---
+
+    - name: Ensure the tunnel user's .ssh directory exists
+      ansible.builtin.file:
+        path: "/home/{{ tunnel_run_user }}/.ssh"
+        state: directory
+        owner: "{{ tunnel_run_user }}"
+        group: "{{ tunnel_run_user }}"
+        mode: "0700"
+
+    - name: Generate the tunnel keypair if it doesn't already exist
+      ansible.builtin.command:
+        cmd: >
+          ssh-keygen -t ed25519 -f {{ tunnel_key_path }} -N "" -C "paint-frame-tunnel"
+        creates: "{{ tunnel_key_path }}"
+      become_user: "{{ tunnel_run_user }}"
+
+    - name: Fix ownership/permissions on the tunnel keypair
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        owner: "{{ tunnel_run_user }}"
+        group: "{{ tunnel_run_user }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ tunnel_key_path }}", mode: "0600" }
+        - { path: "{{ tunnel_key_path }}.pub", mode: "0644" }
+
+    - name: Read back the public key so it can be handed to the droplet
+      ansible.builtin.command: "cat {{ tunnel_key_path }}.pub"
+      register: tunnel_pub_key
+      changed_when: false
+
+    - name: Show the public key to paste into ../../frame-droplet/ansible/group_vars/all.yml
+      ansible.builtin.debug:
+        msg: >-
+          Copy this into pi_ssh_public_key in
+          ../../frame-droplet/ansible/group_vars/all.yml, then (re-)run the
+          frame-droplet playbook before this tunnel can connect:
+          {{ tunnel_pub_key.stdout }}
+
+    - name: Scan the droplet's SSH host key
+      ansible.builtin.command: "ssh-keyscan -p {{ droplet_ssh_port }} -H {{ droplet_host }}"
+      register: droplet_host_key
+      changed_when: false
+      failed_when: droplet_host_key.stdout | length == 0
+
+    - name: Trust the droplet's host key so autossh can connect non-interactively
+      ansible.builtin.known_hosts:
+        name: "{{ droplet_host }}"
+        key: "{{ droplet_host_key.stdout }}"
+        path: "/home/{{ tunnel_run_user }}/.ssh/known_hosts"
+        state: present
+
+    - name: Install the autossh tunnel systemd unit
+      ansible.builtin.template:
+        src: templates/autossh-tunnel.service.j2
+        dest: /etc/systemd/system/autossh-tunnel.service
+        mode: "0644"
+      notify: Restart autossh tunnel
+
+    - name: Enable and start the autossh tunnel
+      ansible.builtin.systemd:
+        name: autossh-tunnel
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Enable automatic security updates
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+        mode: "0644"
+
+    - name: Enable fail2ban (default jail already watches sshd)
+      ansible.builtin.systemd:
+        name: fail2ban
+        enabled: true
+        state: started
+
+    - name: Allow SSH only from private/local networks
+      ansible.builtin.ufw:
+        rule: allow
+        port: "22"
+        src: "{{ item }}"
+      loop: "{{ lan_cidrs }}"
+
+    - name: Enable ufw (deny everything else, including all inbound-from-internet)
+      ansible.builtin.ufw:
+        state: enabled
+        policy: deny
+
+  handlers:
+    - name: Restart paint-app
+      ansible.builtin.systemd:
+        name: paint-app
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart autossh tunnel
+      ansible.builtin.systemd:
+        name: autossh-tunnel
+        state: restarted
+        daemon_reload: true

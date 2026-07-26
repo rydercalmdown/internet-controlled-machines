@@ -1,0 +1,21 @@
+[Unit]
+Description=Internet-Controlled Safety coordinate API
+After=network.target
+
+[Service]
+Type=simple
+User={{ app_user }}
+Group={{ app_user }}
+WorkingDirectory={{ app_dir }}
+EnvironmentFile={{ app_dir }}/.env
+ExecStart={{ app_dir }}/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port {{ app_port }}
+Restart=on-failure
+RestartSec=3
+
+# Ingest and API data live only in this process's memory, never on disk.
+ProtectSystem=strict
+ReadWritePaths={{ app_dir }}
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

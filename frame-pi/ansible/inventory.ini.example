@@ -1,0 +1,2 @@
+[paint_frame_pi]
+raspberrypi.local ansible_user=pi

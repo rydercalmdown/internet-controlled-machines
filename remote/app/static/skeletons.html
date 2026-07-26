@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Skeletons — Internet-Controlled Safety</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #05080c;
+    --panel: rgba(18, 24, 32, 0.85);
+    --border: #23303c;
+    --text: #e6edf3;
+    --muted: #8b98a5;
+    --accent: #4fd1c5;
+    --joint: #f2b84b;
+    --ok: #57d38c;
+    --bad: #e56b6b;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #eef1f4;
+      --panel: rgba(255, 255, 255, 0.9);
+      --border: #d8dee4;
+      --text: #1b2129;
+      --muted: #5b6672;
+      --accent: #0f8f83;
+      --joint: #a8660f;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+  }
+  .hud {
+    position: fixed;
+    top: 1rem;
+    left: 1rem;
+    right: 1rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    pointer-events: none;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0.7rem 1rem;
+    backdrop-filter: blur(6px);
+    font-size: 0.85rem;
+    pointer-events: auto;
+  }
+  .card a { color: var(--accent); }
+  .status-dot {
+    display: inline-block;
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    background: var(--bad);
+    margin-right: 0.4rem;
+  }
+  .status-dot.connected { background: var(--ok); }
+  .count { font-weight: 700; color: var(--accent); }
+  .controls { display: flex; gap: 0.5rem; }
+  button {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 0.5rem 0.8rem;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { border-color: var(--accent); color: var(--accent); }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+
+<div class="hud">
+  <div class="card">
+    <div><span id="statusDot" class="status-dot"></span><span id="statusText">connecting…</span></div>
+    <div><span id="poseCount" class="count">0</span> skeleton(s) tracked</div>
+    <div id="staleNote" style="color: var(--bad); display:none;">feed is stale — nothing streaming from local</div>
+  </div>
+  <div class="controls">
+    <button id="mirrorBtn" class="active">Mirror</button>
+    <a href="/" style="text-decoration:none;"><button>← Back</button></a>
+  </div>
+</div>
+
+<script>
+// Standard BlazePose (33-point) skeleton connections, as used by MediaPipe.
+const POSE_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,7],[0,4],[4,5],[5,6],[6,8],
+  [9,10],
+  [11,12],[11,13],[13,15],[15,17],[15,19],[15,21],[17,19],
+  [12,14],[14,16],[16,18],[16,20],[16,22],[18,20],
+  [11,23],[12,24],[23,24],
+  [23,25],[25,27],[27,29],[29,31],[27,31],
+  [24,26],[26,28],[28,30],[30,32],[28,32],
+];
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const statusDot = document.getElementById('statusDot');
+const statusText = document.getElementById('statusText');
+const poseCountEl = document.getElementById('poseCount');
+const staleNote = document.getElementById('staleNote');
+const mirrorBtn = document.getElementById('mirrorBtn');
+
+let mirror = true;
+mirrorBtn.addEventListener('click', () => {
+  mirror = !mirror;
+  mirrorBtn.classList.toggle('active', mirror);
+});
+
+function resize() {
+  canvas.width = window.innerWidth * devicePixelRatio;
+  canvas.height = window.innerHeight * devicePixelRatio;
+  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+const VISIBILITY_THRESHOLD = 0.4;
+let latestPoses = [];
+let lastMessageAt = 0;
+
+function draw() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  ctx.clearRect(0, 0, w, h);
+
+  // faint grid for spatial reference
+  ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--border').trim();
+  ctx.globalAlpha = 0.5;
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= w; x += w / 10) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+  }
+  for (let y = 0; y <= h; y += h / 10) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+  const joint = getComputedStyle(document.documentElement).getPropertyValue('--joint').trim();
+
+  for (const landmarks of latestPoses) {
+    const pt = (lm) => {
+      const nx = mirror ? 1 - lm.x : lm.x;
+      return [nx * w, lm.y * h];
+    };
+
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    for (const [a, b] of POSE_CONNECTIONS) {
+      const la = landmarks[a], lb = landmarks[b];
+      if (!la || !lb) continue;
+      if (la.visibility < VISIBILITY_THRESHOLD || lb.visibility < VISIBILITY_THRESHOLD) continue;
+      const [ax, ay] = pt(la);
+      const [bx, by] = pt(lb);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = joint;
+    for (const lm of landmarks) {
+      if (lm.visibility < VISIBILITY_THRESHOLD) continue;
+      const [x, y] = pt(lm);
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+function connect() {
+  const source = new EventSource('/api/stream');
+
+  source.onopen = () => {
+    statusDot.classList.add('connected');
+    statusText.textContent = 'connected';
+  };
+
+  source.onerror = () => {
+    statusDot.classList.remove('connected');
+    statusText.textContent = 'reconnecting…';
+  };
+
+  source.onmessage = (event) => {
+    const data = JSON.parse(event.data);
+    latestPoses = data.poses || [];
+    poseCountEl.textContent = latestPoses.length;
+    lastMessageAt = Date.now();
+    staleNote.style.display = data.stale ? 'block' : 'none';
+  };
+}
+connect();
+
+// If nothing has arrived in a while, surface it even if the SSE connection itself is fine
+// (e.g. local script stopped but the connection to remote is still open).
+setInterval(() => {
+  if (lastMessageAt && Date.now() - lastMessageAt > 5000) {
+    latestPoses = [];
+    poseCountEl.textContent = 0;
+    staleNote.style.display = 'block';
+  }
+}, 1000);
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# Managed by Ansible. Restricts {{ tunnel_user }} to port-forwarding only:
+# no shell, no SFTP, no X11 - even if the tunnel key leaks, it's useless
+# for anything but relaying the one port the Pi tunnels in on.
+Match User {{ tunnel_user }}
+    AllowTcpForwarding yes
+    X11Forwarding no
+    PermitTunnel no
+    GatewayPorts no
+    AllowAgentForwarding no
+    ForceCommand /bin/false

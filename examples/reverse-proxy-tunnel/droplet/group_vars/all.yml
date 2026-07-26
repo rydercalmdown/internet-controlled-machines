@@ -1,0 +1,25 @@
+# Copy this file's values before deploying, or override at deploy time with
+# --extra-vars so secrets and keys never sit in plaintext in version control.
+
+# Public DNS name pointed at this droplet's IP. Required for certbot to issue
+# a real cert. Leave blank to serve plain HTTP on port 80 only (fine for
+# testing the tunnel before DNS is ready).
+domain_name: "example.com"
+
+# Email certbot uses for renewal/expiry notices.
+letsencrypt_email: "you@example.com"
+
+# Port on the droplet's loopback interface where the reverse SSH tunnel
+# lands. Nginx proxies to this port; nothing else should ever bind to it.
+tunnel_port: 8080
+
+# Dedicated, shell-less account the Pi's autossh process authenticates as.
+# Kept separate from any human admin account on purpose (see sshd_config.d
+# drop-in below) so a leaked tunnel key can only ever forward a port, never
+# open a shell.
+tunnel_user: tunneluser
+
+# Public half of the ed25519 keypair generated on the Pi
+# (examples/reverse-proxy-tunnel/pi playbook creates the private half).
+# Paste the contents of tunnel_key.pub here.
+pi_ssh_public_key: "ssh-ed25519 AAAA...replace-me... pi-tunnel"

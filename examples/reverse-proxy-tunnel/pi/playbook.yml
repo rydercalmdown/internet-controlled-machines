@@ -1,0 +1,118 @@
+---
+# Origin half of the reverse-SSH-tunnel setup: the Pi dials out to the
+# droplet and never accepts an inbound connection from the internet. The
+# router at home stays fully closed - nothing to port-forward.
+- name: Configure the Pi to tunnel its site to the public droplet
+  hosts: pi_origin
+  become: true
+
+  tasks:
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install base packages
+      ansible.builtin.apt:
+        name:
+          - autossh
+          - ufw
+          - fail2ban
+          - unattended-upgrades
+        state: present
+
+    - name: Ensure the tunnel user's .ssh directory exists
+      ansible.builtin.file:
+        path: "/home/{{ tunnel_run_user }}/.ssh"
+        state: directory
+        owner: "{{ tunnel_run_user }}"
+        group: "{{ tunnel_run_user }}"
+        mode: "0700"
+
+    - name: Generate the tunnel keypair if it doesn't already exist
+      ansible.builtin.command:
+        cmd: >
+          ssh-keygen -t ed25519 -f {{ tunnel_key_path }} -N "" -C "pi-tunnel"
+        creates: "{{ tunnel_key_path }}"
+      become_user: "{{ tunnel_run_user }}"
+
+    - name: Fix ownership/permissions on the tunnel keypair
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        owner: "{{ tunnel_run_user }}"
+        group: "{{ tunnel_run_user }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ tunnel_key_path }}", mode: "0600" }
+        - { path: "{{ tunnel_key_path }}.pub", mode: "0644" }
+
+    - name: Read back the public key so it can be handed to the droplet
+      ansible.builtin.command: "cat {{ tunnel_key_path }}.pub"
+      register: tunnel_pub_key
+      changed_when: false
+
+    - name: Show the public key to paste into ../droplet/group_vars/all.yml
+      ansible.builtin.debug:
+        msg: >-
+          Copy this into pi_ssh_public_key in ../droplet/group_vars/all.yml,
+          then (re-)run the droplet playbook before this service can connect:
+          {{ tunnel_pub_key.stdout }}
+
+    - name: Scan the droplet's SSH host key
+      ansible.builtin.command: "ssh-keyscan -p {{ droplet_ssh_port }} -H {{ droplet_host }}"
+      register: droplet_host_key
+      changed_when: false
+      failed_when: droplet_host_key.stdout | length == 0
+
+    - name: Trust the droplet's host key so autossh can connect non-interactively
+      ansible.builtin.known_hosts:
+        name: "{{ droplet_host }}"
+        key: "{{ droplet_host_key.stdout }}"
+        path: "/home/{{ tunnel_run_user }}/.ssh/known_hosts"
+        state: present
+
+    - name: Install the autossh tunnel systemd unit
+      ansible.builtin.template:
+        src: templates/autossh-tunnel.service.j2
+        dest: /etc/systemd/system/autossh-tunnel.service
+        mode: "0644"
+      notify: Restart autossh tunnel
+
+    - name: Enable and start the autossh tunnel
+      ansible.builtin.systemd:
+        name: autossh-tunnel
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Enable automatic security updates
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+        mode: "0644"
+
+    - name: Enable fail2ban (default jail already watches sshd)
+      ansible.builtin.systemd:
+        name: fail2ban
+        enabled: true
+        state: started
+
+    - name: Allow SSH only from the local network
+      ansible.builtin.ufw:
+        rule: allow
+        port: "22"
+        src: "{{ lan_cidr }}"
+
+    - name: Enable ufw (deny everything else, including all inbound-from-internet)
+      ansible.builtin.ufw:
+        state: enabled
+        policy: deny
+
+  handlers:
+    - name: Restart autossh tunnel
+      ansible.builtin.systemd:
+        name: autossh-tunnel
+        state: restarted
+        daemon_reload: true

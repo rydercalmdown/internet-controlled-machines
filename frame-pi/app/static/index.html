@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Internet-Controlled Safety — Paint Frame</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #0b0f14;
+    --panel: #121820;
+    --border: #23303c;
+    --text: #e6edf3;
+    --muted: #8b98a5;
+    --accent: #4fd1c5;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f6f8fa;
+      --panel: #ffffff;
+      --border: #d8dee4;
+      --text: #1b2129;
+      --muted: #5b6672;
+      --accent: #0f8f83;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    line-height: 1.5;
+  }
+  main {
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 2rem 1.25rem 3rem;
+  }
+  h1 { font-size: 1.4rem; margin-bottom: 0.15rem; }
+  .tagline { color: var(--muted); margin-top: 0; margin-bottom: 1.25rem; font-size: 0.92rem; }
+  .privacy-note {
+    border: 1px solid var(--border);
+    background: var(--panel);
+    border-radius: 10px;
+    padding: 0.85rem 1.1rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+    margin-bottom: 1.25rem;
+  }
+  .privacy-note strong { color: var(--text); }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+  }
+  .swatches { display: flex; gap: 0.4rem; }
+  .swatch {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 2px solid var(--border);
+    cursor: pointer;
+    padding: 0;
+  }
+  .swatch.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  .sizes { display: flex; gap: 0.35rem; }
+  .sizes button {
+    font: inherit;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 0.35rem 0.7rem;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }
+  .sizes button.selected { border-color: var(--accent); color: var(--accent); }
+  .canvas-wrap {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    line-height: 0;
+    background: #fff;
+  }
+  canvas {
+    width: 100%;
+    height: auto;
+    display: block;
+    touch-action: none;
+    cursor: crosshair;
+  }
+  .status {
+    margin-top: 0.75rem;
+    color: var(--muted);
+    font-size: 0.82rem;
+    display: flex;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+  .status strong { color: var(--text); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Paint on a real e-ink frame</h1>
+  <p class="tagline">Draw with anyone else here right now — it periodically renders onto a physical e-ink photo frame at my desk.</p>
+
+  <div class="privacy-note">
+    <strong>How this works:</strong> everyone shares one live canvas. The physical panel only supports a full-frame refresh (12–35s, a visible flash) and exactly 6 colours, so it's snapshotted on a timer rather than updated per stroke — the swatches below are exactly the 6 colours the frame can show.
+  </div>
+
+  <div class="toolbar">
+    <div class="swatches" id="swatches"></div>
+    <div class="sizes" id="sizes"></div>
+  </div>
+
+  <div class="canvas-wrap">
+    <canvas id="board" width="800" height="480"></canvas>
+  </div>
+
+  <div class="status">
+    <span><strong id="peopleCount">–</strong> drawing now</span>
+    <span>frame updated <strong id="lastPushed">–</strong> ago</span>
+    <span>next update in <strong id="nextPush">–</strong></span>
+  </div>
+</main>
+
+<script>
+const PALETTE = ["#000000", "#ffffff", "#ff0000", "#ffff00", "#0000ff", "#00ff00"];
+const SIZES = [{ label: "S", px: 3 }, { label: "M", px: 6 }, { label: "L", px: 12 }];
+
+const canvas = document.getElementById("board");
+const ctx = canvas.getContext("2d");
+ctx.fillStyle = "#ffffff";
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+let color = PALETTE[0];
+let size = SIZES[1].px;
+let drawing = false;
+let last = null;
+
+const swatchesEl = document.getElementById("swatches");
+PALETTE.forEach((hex, i) => {
+  const btn = document.createElement("button");
+  btn.className = "swatch" + (i === 0 ? " selected" : "");
+  btn.style.background = hex;
+  btn.title = hex;
+  btn.addEventListener("click", () => {
+    color = hex;
+    [...swatchesEl.children].forEach(c => c.classList.remove("selected"));
+    btn.classList.add("selected");
+  });
+  swatchesEl.appendChild(btn);
+});
+
+const sizesEl = document.getElementById("sizes");
+SIZES.forEach((s, i) => {
+  const btn = document.createElement("button");
+  btn.textContent = s.label;
+  if (i === 1) btn.classList.add("selected");
+  btn.addEventListener("click", () => {
+    size = s.px;
+    [...sizesEl.children].forEach(c => c.classList.remove("selected"));
+    btn.classList.add("selected");
+  });
+  sizesEl.appendChild(btn);
+});
+
+function drawSegment(x0, y0, x1, y1, strokeColor, strokeSize) {
+  ctx.strokeStyle = strokeColor;
+  ctx.fillStyle = strokeColor;
+  ctx.lineWidth = strokeSize;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.stroke();
+}
+
+function canvasPoint(evt) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((evt.clientX - rect.left) / rect.width) * canvas.width,
+    y: ((evt.clientY - rect.top) / rect.height) * canvas.height,
+  };
+}
+
+let ws;
+let wsQueue = [];
+
+function connect() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${proto}//${location.host}/ws/draw`);
+
+  ws.addEventListener("open", () => {
+    wsQueue.forEach(msg => ws.send(JSON.stringify(msg)));
+    wsQueue = [];
+  });
+
+  ws.addEventListener("message", (evt) => {
+    const msg = JSON.parse(evt.data);
+    if (msg.type === "init") {
+      const img = new Image();
+      img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      img.src = "data:image/png;base64," + msg.png;
+    } else if (msg.type === "stroke") {
+      drawSegment(msg.x0, msg.y0, msg.x1, msg.y1, msg.color, msg.size);
+    } else if (msg.type === "reset") {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+  });
+
+  ws.addEventListener("close", () => setTimeout(connect, 2000));
+  ws.addEventListener("error", () => ws.close());
+}
+connect();
+
+function sendStroke(msg) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(msg));
+  } else {
+    wsQueue.push(msg);
+  }
+}
+
+canvas.addEventListener("pointerdown", (evt) => {
+  drawing = true;
+  last = canvasPoint(evt);
+  canvas.setPointerCapture(evt.pointerId);
+});
+
+canvas.addEventListener("pointermove", (evt) => {
+  if (!drawing) return;
+  const p = canvasPoint(evt);
+  drawSegment(last.x, last.y, p.x, p.y, color, size);
+  sendStroke({ type: "stroke", x0: last.x, y0: last.y, x1: p.x, y1: p.y, color, size });
+  last = p;
+});
+
+function stopDrawing() { drawing = false; last = null; }
+canvas.addEventListener("pointerup", stopDrawing);
+canvas.addEventListener("pointercancel", stopDrawing);
+canvas.addEventListener("pointerleave", stopDrawing);
+
+async function pollHealth() {
+  try {
+    const res = await fetch("/api/health");
+    const data = await res.json();
+    document.getElementById("peopleCount").textContent = data.connections;
+    document.getElementById("lastPushed").textContent =
+      data.seconds_since_push == null ? "never" : `${Math.round(data.seconds_since_push)}s`;
+    const remaining = data.seconds_since_push == null
+      ? data.render_interval_seconds
+      : Math.max(0, data.render_interval_seconds - data.seconds_since_push);
+    document.getElementById("nextPush").textContent = `~${Math.round(remaining)}s`;
+  } catch (e) {
+    // health poll is cosmetic only — ignore transient failures
+  }
+}
+pollHealth();
+setInterval(pollHealth, 5000);
+</script>
+</body>
+</html>

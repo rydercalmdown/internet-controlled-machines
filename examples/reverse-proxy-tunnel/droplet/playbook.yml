@@ -1,0 +1,159 @@
+---
+# Public-facing half of the reverse-SSH-tunnel setup: this droplet is the
+# only thing with an open port. It terminates TLS, reverse-proxies to a
+# loopback port, and accepts an inbound SSH tunnel from the Pi that lands
+# on that same loopback port. The Pi is never dialed into directly.
+- name: Provision the public reverse-proxy droplet
+  hosts: tunnel_edge
+  become: true
+
+  vars:
+    letsencrypt_live_dir: "/etc/letsencrypt/live/{{ domain_name }}"
+
+  tasks:
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install base packages
+      ansible.builtin.apt:
+        name:
+          - nginx
+          - certbot
+          - ufw
+          - fail2ban
+        state: present
+
+    - name: Create dedicated, shell-less user for the reverse SSH tunnel
+      ansible.builtin.user:
+        name: "{{ tunnel_user }}"
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: true
+        home: "/home/{{ tunnel_user }}"
+
+    - name: Authorize the Pi's tunnel public key
+      ansible.posix.authorized_key:
+        user: "{{ tunnel_user }}"
+        key: "{{ pi_ssh_public_key }}"
+        exclusive: true
+
+    - name: Ensure sshd_config includes the drop-in directory
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        line: "Include /etc/ssh/sshd_config.d/*.conf"
+        insertafter: BOF
+        state: present
+      notify: Validate and reload sshd
+
+    - name: Restrict the tunnel user to port-forwarding only
+      ansible.builtin.template:
+        src: templates/tunnel-user.conf.j2
+        dest: /etc/ssh/sshd_config.d/tunnel-user.conf
+        mode: "0644"
+      notify: Validate and reload sshd
+
+    - name: Create ACME challenge webroot
+      ansible.builtin.file:
+        path: /var/www/certbot
+        state: directory
+        mode: "0755"
+
+    - name: Remove default nginx site
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: Validate nginx config
+
+    - name: Check whether a certificate has already been issued
+      ansible.builtin.stat:
+        path: "{{ letsencrypt_live_dir }}/fullchain.pem"
+      register: cert_check
+
+    - name: Deploy nginx site config (bootstrap HTTP if no cert yet)
+      ansible.builtin.template:
+        src: templates/site.conf.j2
+        dest: /etc/nginx/sites-available/tunnel-site.conf
+        mode: "0644"
+      vars:
+        cert_exists: "{{ cert_check.stat.exists }}"
+      notify: Validate nginx config
+
+    - name: Enable nginx site
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/tunnel-site.conf
+        dest: /etc/nginx/sites-enabled/tunnel-site.conf
+        state: link
+      notify: Validate nginx config
+
+    # Apply the bootstrap HTTP config now so certbot's HTTP-01 challenge has
+    # something listening on port 80 to answer it.
+    - name: Flush handlers so nginx is serving before certbot runs
+      ansible.builtin.meta: flush_handlers
+
+    - name: Obtain a Let's Encrypt certificate via the HTTP-01 webroot challenge
+      ansible.builtin.command:
+        cmd: >
+          certbot certonly --webroot -w /var/www/certbot
+          -d {{ domain_name }}
+          -m {{ letsencrypt_email }}
+          --agree-tos --non-interactive --quiet
+        creates: "{{ letsencrypt_live_dir }}/fullchain.pem"
+      when: domain_name | length > 0
+
+    - name: Re-check certificate now that certbot may have run
+      ansible.builtin.stat:
+        path: "{{ letsencrypt_live_dir }}/fullchain.pem"
+      register: cert_check_final
+
+    - name: Re-deploy nginx site config with HTTPS now that the cert exists
+      ansible.builtin.template:
+        src: templates/site.conf.j2
+        dest: /etc/nginx/sites-available/tunnel-site.conf
+        mode: "0644"
+      vars:
+        cert_exists: "{{ cert_check_final.stat.exists }}"
+      notify: Validate nginx config
+
+    - name: Enable fail2ban (default jail already watches sshd)
+      ansible.builtin.systemd:
+        name: fail2ban
+        enabled: true
+        state: started
+
+    - name: Allow SSH, HTTP, HTTPS through ufw
+      ansible.builtin.ufw:
+        rule: allow
+        port: "{{ item }}"
+      loop:
+        - "22"
+        - "80"
+        - "443"
+
+    - name: Enable ufw
+      ansible.builtin.ufw:
+        state: enabled
+        policy: deny
+
+  handlers:
+    - name: Validate and reload sshd
+      ansible.builtin.command: sshd -t
+      changed_when: false
+      notify: Reload sshd
+
+    - name: Reload sshd
+      ansible.builtin.systemd:
+        name: ssh
+        state: reloaded
+
+    - name: Validate nginx config
+      ansible.builtin.command: nginx -t
+      changed_when: false
+      notify: Reload nginx
+
+    - name: Reload nginx
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+        enabled: true

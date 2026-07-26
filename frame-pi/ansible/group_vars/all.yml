@@ -1,0 +1,45 @@
+# Copy this file's values before deploying, or override at deploy time with
+# --extra-vars so secrets never sit in plaintext in version control.
+
+app_user: paintframe
+app_dir: /opt/paint-frame
+app_port: 8000
+
+reset_token: "change-me-to-a-long-random-string"
+render_interval_seconds: 45
+stroke_rate_limit_per_second: 40
+canvas_width: 800
+canvas_height: 480
+
+# The real Waveshare panel driver is vendored in and confirmed against
+# waveshare/e-Paper's actual RaspberryPi_JetsonNano source (see
+# ../README.md "Wiring up the real panel").
+render_dry_run: false
+
+# --- autossh tunnel to ../../frame-droplet — same pattern as
+# --- ../../examples/reverse-proxy-tunnel/pi, pointed at this project's droplet.
+
+# Public IP or DNS name of the frame-droplet.
+droplet_host: "203.0.113.20"
+droplet_ssh_port: 22
+
+# Must match tunnel_user in ../../frame-droplet/ansible/group_vars/all.yml.
+tunnel_user: paintdrawtunnel
+
+# Port on the droplet's loopback interface the tunnel lands on. Must match
+# tunnel_port in ../../frame-droplet/ansible/group_vars/all.yml.
+remote_tunnel_port: 8090
+
+# The app and the autossh tunnel both run as app_user — one fewer account
+# to manage, and only app_user needs spi/gpio/i2c group membership anyway.
+tunnel_run_user: "{{ app_user }}"
+tunnel_key_path: "/home/{{ app_user }}/.ssh/tunnel_key"
+
+# Subnets allowed to SSH into the Pi directly for admin/maintenance —
+# covers common private-network ranges so this doesn't lock you out when
+# the Pi and your admin machine are behind a different router (home,
+# travel router, etc.) than when this was first deployed.
+lan_cidrs:
+  - "192.168.0.0/16"
+  - "10.0.0.0/8"
+  - "172.16.0.0/12"

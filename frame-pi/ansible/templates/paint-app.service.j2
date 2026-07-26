@@ -1,0 +1,21 @@
+[Unit]
+Description=Internet-Controlled Safety paint frame app
+After=network.target
+
+[Service]
+Type=simple
+User={{ app_user }}
+Group={{ app_user }}
+# spi/gpio/i2c: required for the Waveshare panel driver to reach
+# /dev/spidev0.0 and /dev/gpiomem — without these, renderer.py fails with
+# "Permission denied" the moment RENDER_DRY_RUN is turned off.
+SupplementaryGroups=spi gpio i2c
+WorkingDirectory={{ app_dir }}
+EnvironmentFile={{ app_dir }}/.env
+ExecStart={{ app_dir }}/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port {{ app_port }}
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

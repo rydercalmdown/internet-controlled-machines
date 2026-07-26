@@ -1,0 +1,24 @@
+[Unit]
+Description=Reverse SSH tunnel to {{ droplet_host }} (paint frame)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ tunnel_run_user }}
+# AUTOSSH_GATETIME=0 skips autossh's default 30s "is this connection stable"
+# wait, since systemd's Restart=always already handles flapping connections.
+Environment=AUTOSSH_GATETIME=0
+ExecStart=/usr/bin/autossh -M 0 -N \
+    -o "ServerAliveInterval 30" \
+    -o "ServerAliveCountMax 3" \
+    -o "ExitOnForwardFailure yes" \
+    -o "StrictHostKeyChecking yes" \
+    -i {{ tunnel_key_path }} \
+    -p {{ droplet_ssh_port }} \
+    -R {{ remote_tunnel_port }}:localhost:{{ app_port }} \
+    {{ tunnel_user }}@{{ droplet_host }}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
